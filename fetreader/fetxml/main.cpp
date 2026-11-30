@@ -21,7 +21,7 @@ xmlnode xmlTree;
 void readXmlFile(const QString& filePath) {
     xmlTree = {};
     QList<xmlnode> xmlStack;
-    qDebug() << "Reading:" << QFileInfo{filePath}.absoluteFilePath();
+    qInfo() << "Reading:" << QFileInfo{filePath}.absoluteFilePath();
     QFile file(filePath);
     if ( !file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
         qDebug() << "Error opening file:" << file.errorString();
@@ -161,7 +161,7 @@ void writeElement(const xmlnode& e)
 void writeXmlFile(const QString& filePath)
 {
     auto absfile = QFileInfo{filePath}.absoluteFilePath();
-    qDebug() << "Writing:" << absfile;
+    qInfo() << "Writing:" << absfile;
     QFile file(absfile);
     if ( !file.open(QIODevice::WriteOnly | QIODevice::Text) ) {
         qDebug() << "Error opening file:" << file.errorString();
@@ -189,11 +189,26 @@ int main(int argc, char *argv[])
 {
     QCoreApplication a(argc, argv);
 
-    readXmlFile("../../test1.fet");
+    if ( argc != 2 ) {
+        qDebug() << "Error: need one argument, the path to a FET file";
+        return 1;
+    }
+
+    QFileInfo finfo{argv[1]};
+    QString fpath{finfo.absoluteFilePath()};
+    if ( !finfo.isReadable() ) {
+        qDebug() << "Error: file not readable:" << fpath;
+        return 1;
+    }
+
+    readXmlFile(fpath);
 
     // If xmlTree is set, write it to another file.
-    if ( !xmlTree.xmltype.isEmpty() )
-        writeXmlFile("../../test1_x.fet");
+    if ( !xmlTree.xmltype.isEmpty() ) {
+        auto bdir = finfo.absolutePath();
+        auto bname = finfo.completeBaseName();
+        writeXmlFile(bdir + "/" + bname + "_x.xml");
+    }
 
     return 0;
 }
