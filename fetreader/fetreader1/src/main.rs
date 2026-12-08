@@ -63,8 +63,8 @@ struct fet {
     #[serde(default)]
     Buildings_List: Buildings_List,
     Rooms_List: Rooms_List,
-    Time_Constraints_List: Vec<Constraint>,
-    Space_Constraints_List: Vec<Constraint>,
+    Time_Constraints_List: Constraint,
+    Space_Constraints_List: Constraint,
     #[serde(default)]
     Timetable_Generation_Options_List: Timetable_Generation_Options_List,
 }
@@ -308,6 +308,8 @@ struct Constraint {
     attrs: Vec<ConstraintType>,
 }
 
+use std::collections::HashMap;
+
 #[allow(nonstandard_style)]
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct ConstraintType {
@@ -319,6 +321,23 @@ struct ConstraintType {
     Active: bool,
     #[serde(default)]
     Comments: String,
+
+    #[serde(flatten)]
+    extra: HashMap<String, xValue>,
+}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+enum xValue {
+    String(text),
+    kvValue(kvValue),
+}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct kvValue {
+    #[serde(flatten)]
+    extra: HashMap<String, xValue>,
 }
 
 //TODO: Where to put the constraint name?
