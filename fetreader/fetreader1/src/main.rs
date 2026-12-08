@@ -60,15 +60,13 @@ struct fet {
     Teachers_List: Teachers_List,
     Students_List: Students_List,
     Activities_List: Activities_List,
-
-    /*
-    
-    Buildings_List: Vec<Building>,
-    Rooms_List: Vec<Room>,
+    #[serde(default)]
+    Buildings_List: Buildings_List,
+    Rooms_List: Rooms_List,
     Time_Constraints_List: Vec<Constraint>,
     Space_Constraints_List: Vec<Constraint>,
-    Timetable_Generation_Options_List: Vec<Timetable_Generation_Option>, //???
-    */
+    #[serde(default)]
+    Timetable_Generation_Options_List: Timetable_Generation_Options_List,
 }
 
 #[allow(nonstandard_style)]
@@ -255,14 +253,96 @@ struct Activity {
     Comments: String,
 }
 
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, Default)]
+struct Buildings_List {
+    Building: Vec<Building>,
+}
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Building {
+    Name: String,
+    Long_Name: String,
+    #[serde(default)]
+    Code: String,
+    #[serde(default)]
+    Comments: String,
+}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Rooms_List {
+    #[serde(default)]
+    Room: Vec<Room>,
+}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Room {
+    Name: String,
+    Long_Name: String,
+    #[serde(default)]
+    Code: String,
+    #[serde(default)]
+    Comments: String,
+	Capacity: u32,
+    #[serde(rename = "Virtual")]
+    Virtual_Room: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    Number_of_Sets_of_Real_Rooms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    Set_of_Real_Rooms: Option<Vec<Set_of_Real_Rooms>>, // omit if empty
+}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Set_of_Real_Rooms {
+	Number_of_Real_Rooms: u32,
+	Real_Room: Vec<RealRoomRef>,
+}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Constraint {
+    #[serde(default, rename = "$value")]
+    attrs: Vec<ConstraintType>,
+}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct ConstraintType {
+    Weight_Percentage: WeightPercentage,
+    
+    // These are custom fields ...
+    //payload: ConstraintDetails,
+    //id: u32,
+    Active: bool,
+    #[serde(default)]
+    Comments: String,
+}
+
+//TODO: Where to put the constraint name?
+// Should I gather the instances of each type together, e.g. mapping to list?
+//#[allow(nonstandard_style)]
+//#[derive(Debug, PartialEq, Serialize, Deserialize)]
+//struct ConstraintType(u32);
+
+//#[allow(nonstandard_style)]
+//#[derive(Debug, PartialEq, Serialize, Deserialize)]
+//struct ConstraintDetails {
+//TODO
+//}
+
+#[allow(nonstandard_style)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, Default)]
+struct Timetable_Generation_Options_List {
+    Timetable_Generation_Option: Vec<String>, //???
+}
+
 type ActivityIndex = u32;
 type ActivityTagRef = String;
 type TeacherRef = String;
 type SubjectRef = String;
 type StudentSetRef = String;
-
-/*
-    //TODO--
-    #[serde(skip_serializing_if = "Option::is_none")]
-    Separator: Option<String>,
-*/
+type RealRoomRef = String;
+type WeightPercentage = String;
