@@ -1,64 +1,162 @@
 use std::env;
+use std::io::{self, BufRead, Read};
+use std::fs::File;
+use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 
-/// Stream XML from a file without loading it into memory.
 fn main() {
     let args: Vec<String> = env::args().collect();
     let filepath = &args[1];
-    let mut reader = Reader::from_file(filepath).unwrap();
 
-    /*
-    let mut buf = Vec::new();
+    // Use code from quick-xml: examples/line_numbers.rs
 
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => println!("Tag: {}", e.name()),
-            Ok(Event::Eof) => break,
-            Err(_) => todo!(),
-        }
-        buf.clear();
-    }
-    */
+    // Any `Read` works here, for example a `std::fs::File`
+    //let mut reader = Reader::from_reader(LineCounter::new(XML.as_bytes()));
+    let file = match File::open(&filepath) {
+        Err(why) => panic!("couldn't open {}: {}", filepath, why),
+        Ok(file) => file,
+    };
+    let mut reader = Reader::from_reader(LineCounter::new(file));
 
-
-    let mut count = 0;
     let mut txt = Vec::new();
     let mut buf = Vec::new();
-
-
-    // The `Reader` does not implement `Iterator` because it outputs borrowed data (`Cow`s)
-    loop {
-        // NOTE: this is the generic case when we don't know about the input BufRead.
-        // when the input is a &str or a &[u8], we don't actually need to use another
-        // buffer, we could directly call `reader.read_event()`
+   
+    // Track the XML version declared in the `<?xml?>` header. It affects attribute value
+    // normalization and other parsing behavior.
+    let xml_version = XmlVersion::Implicit1_0;
+    let error = loop {
+        // Line where the next event starts
+        let line = reader.get_ref().line();
         match reader.read_event_into(&mut buf) {
-            Err(e) => panic!("Error at position {}: {:?}", reader.error_position(), e),
-            // exits the loop when reaching end of file
-            Ok(Event::Eof) => break,
-
             Ok(Event::Start(e)) => {
                 //println!("+++ {}", e.name().as_ref());
                 match e.name().as_ref() {
-                    "fet" => println!("attributes values: {:?}",
-                        e.attributes()),
-                        //e.attributes().map(|a| a.unwrap().value)
-                        //.collect::<Vec<_>>()),
-                    "tag2" => count += 1,
+                    "fet" => {
+                        // Attributes are parsed lazily. Iterate them and decode the one
+                        // we want. `normalized_value` unescapes entities (`&amp;` -> `&`)
+                        // and applies the whitespace normalization the XML spec requires
+                        // for attribute values.
+                        for attr in e.attributes() {
+                            let attr = attr.unwrap();
+                            if attr.key.as_ref() == "version" {
+                                let v = attr.normalized_value(xml_version).unwrap();
+                                println!("version={v}");
+                            } else {
+                                let v = attr.normalized_value(xml_version).unwrap();
+                                println!("ATTRIBUTE: {}={v}", attr.key.as_ref(), )
+                            }
+                        }
+                    },
                     _ => (),
                 }
             }
             Ok(Event::Text(e)) => txt.push(e.into_inner().into_owned()),
 
-            // There are several other `Event`s we do not consider here
-            _ => (),
+            Ok(Event::Eof) => { break line; },
+            //?? unreachable!("the document contains an error"),
+            
+            Ok(_) => {},
+            Err(e) => {
+                println!("error at line {}: {}", line, e);
+                break line;
+            }
         }
-        // if we don't keep a borrow elsewhere, we can clear the buffer to keep memory usage low
         buf.clear();
-    }
+    };
+    println!("LINE: {}", error);
 
+
+/*
+Start(BytesStart<'i>)
+ - Start tag (with attributes) <tag attr="value">.
+
+End(BytesEnd<'i>)
+ - End tag </tag>.
+
+Empty(BytesStart<'i>)
+ - Empty element tag (with attributes) <tag attr="value" />.
+
+Text(BytesText<'i>)
+ - Escaped character data between tags.
+
+CData(BytesCData<'i>)
+ - Unescaped character data stored in <![CDATA[...]]>.
+
+Comment(BytesText<'i>)
+ - Comment <!-- ... -->.
+
+Decl(BytesDecl<'i>)
+ - XML declaration <?xml ...?>.
+
+PI(BytesPI<'i>)
+ - Processing instruction <?...?>.
+
+DocType(BytesText<'i>)
+ - Document type definition data (DTD) stored in <!DOCTYPE ...>.
+
+GeneralRef(BytesRef<'i>)
+ - General reference &entity; in the textual data. Can be either an entity reference, or a character reference.
+
+Eof
+ - End of XML document.
+
+*/
 
 
 
 }
 
+/// A buffered reader that counts lines in the data consumed from it.
+struct LineCounter<R> {
+    inner: R,
+    buf: Box<[u8]>,
+    /// Start of the not yet consumed data in `buf`
+    pos: usize,
+    /// End of the valid data in `buf`
+    filled: usize,
+    /// Number of the line (starting from 1) of the next byte to be consumed
+    line: usize,
+}
+
+impl<R: Read> LineCounter<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            buf: vec![0; 8 * 1024].into_boxed_slice(),
+            pos: 0,
+            filled: 0,
+            line: 1,
+        }
+    }
+
+    fn line(&self) -> usize {
+        self.line
+    }
+}
+
+impl<R: Read> Read for LineCounter<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let available = self.fill_buf()?;
+        let len = available.len().min(out.len());
+        out[..len].copy_from_slice(&available[..len]);
+        self.consume(len);
+        Ok(len)
+    }
+}
+
+impl<R: Read> BufRead for LineCounter<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pos >= self.filled {
+            self.filled = self.inner.read(&mut self.buf)?;
+            self.pos = 0;
+        }
+        Ok(&self.buf[self.pos..self.filled])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        let end = (self.pos + amt).min(self.filled);
+        self.line += memchr::memchr_iter(b'\n', &self.buf[self.pos..end]).count();
+        self.pos = end;
+    }
+}
