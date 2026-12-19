@@ -31,34 +31,53 @@ fn main() {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 //println!("+++ {}", e.name().as_ref());
+                
+                // Attributes are parsed lazily. Iterate them and decode the one
+                // we want. `normalized_value` unescapes entities (`&amp;` -> `&`)
+                // and applies the whitespace normalization the XML spec requires
+                // for attribute values.
+                // ONlY the "fet" element should have an attribute, "version".
+                for attr in e.attributes() {
+                    let attr = attr.unwrap();
+                    if attr.key.as_ref() == "version" && e.name().as_ref() == "fet" {
+                        let v = attr.normalized_value(xml_version).unwrap();
+                        println!("version={v}");
+                    } else {
+                        let v = attr.normalized_value(xml_version).unwrap();
+                        println!("Error at line {}, unexpected attribute: {}={v}", line, attr.key.as_ref());
+                        //TODO: stop here?
+                    }
+                }
+
+                // At start of element, just collect the contents, the processing will be
+                // done at the end of the element.
                 match e.name().as_ref() {
+                    //TODO
                     "fet" => {
-                        // Attributes are parsed lazily. Iterate them and decode the one
-                        // we want. `normalized_value` unescapes entities (`&amp;` -> `&`)
-                        // and applies the whitespace normalization the XML spec requires
-                        // for attribute values.
-                        for attr in e.attributes() {
-                            let attr = attr.unwrap();
-                            if attr.key.as_ref() == "version" {
-                                let v = attr.normalized_value(xml_version).unwrap();
-                                println!("version={v}");
-                            } else {
-                                let v = attr.normalized_value(xml_version).unwrap();
-                                println!("ATTRIBUTE: {}={v}", attr.key.as_ref(), )
-                            }
-                        }
+                        // This is the root node.
                     },
                     _ => (),
                 }
             }
+            
+            Ok(Event::End(e)) => {
+                let name = e.name().as_ref().to_string();
+                println!("--- {name}");
+            },
+
             Ok(Event::Text(e)) => txt.push(e.into_inner().into_owned()),
 
             Ok(Event::Eof) => { break line; },
             //?? unreachable!("the document contains an error"),
+
+            Ok(Event::Decl(e)) => {
+                //TODO
+                println!("XML {}", e.as_ref());
+            },
             
             Ok(_) => {},
             Err(e) => {
-                println!("error at line {}: {}", line, e);
+                println!("Error at line {}: {}", line, e);
                 break line;
             }
         }
