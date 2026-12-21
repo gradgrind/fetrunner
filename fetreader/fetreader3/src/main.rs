@@ -5,6 +5,28 @@ use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 
+enum NodeData {
+    Empty,
+    Text(String),
+    Subnodes(Vec<Node>),
+}
+
+struct Node {
+    tag: String,
+    data: NodeData,
+}
+
+/* A FET XML file has a fairly simple structure, but there are one or two points which
+   need to be considered:
+    - only one element has an attribute: the top-level "fet" element with attribute "version";
+    - there are only text elements and "parent" elements (the latter containing no text
+      except whitespace);
+    - an empty text element is indistinguishable from an empty parent element;
+    - there is at least one text element which can consist purely of a space character
+      (the "Separator" element);
+    - there may be comments.
+ */
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let filepath = &args[1];
@@ -19,13 +41,13 @@ fn main() {
     };
     let mut reader = Reader::from_reader(LineCounter::new(file));
 
-    let mut txt = Vec::new();
-    let mut buf = Vec::new();
+    let mut stack: Vec<Node> = Vec::new();
+    let mut buf: Vec<u8> = Vec::new();
    
     // Track the XML version declared in the `<?xml?>` header. It affects attribute value
     // normalization and other parsing behavior.
     let xml_version = XmlVersion::Implicit1_0;
-    let error = loop {
+    let error = 'outer: loop {
         // Line where the next event starts
         let line = reader.get_ref().line();
         match reader.read_event_into(&mut buf) {
@@ -46,11 +68,17 @@ fn main() {
                         let v = attr.normalized_value(xml_version).unwrap();
                         println!("Error at line {}, unexpected attribute: {}={v}", line, attr.key.as_ref());
                         //TODO: stop here?
+                        break 'outer line;
                     }
                 }
 
                 // At start of element, just collect the contents, the processing will be
                 // done at the end of the element.
+                stack.push(Node{tag: e.name().as_ref().to_string(), data: NodeData::Empty});
+
+                //TODO? Actually, it might be helpful to map element names to integers?
+                
+                /* TODO--
                 match e.name().as_ref() {
                     //TODO
                     "fet" => {
@@ -58,6 +86,7 @@ fn main() {
                     },
                     _ => (),
                 }
+                */
             }
             
             Ok(Event::End(e)) => {
@@ -65,10 +94,30 @@ fn main() {
                 println!("--- {name}");
             },
 
-            Ok(Event::Text(e)) => txt.push(e.into_inner().into_owned()),
+            Ok(Event::Text(e)) => {
+                if e.contains('\n') {
+                    if ! e.trim().is_empty() {
+                        println!("Error at line {}, unexpected text: {}", line, e.as_ref());
+                        //TODO: stop here?
+                        break line;
+                    }
+                } else {
+                    // Save as text if not empty
+                    if ! e.as_ref().is_empty() {
+                        let i = stack.len() - 1;
+                        let nd = &mut stack[i];
+                        if let NodeData::Empty = nd.data {
+                            nd.data = NodeData::Text(e.as_ref().to_string());
+                        } else {
+                            println!("Error at line {}, unexpected text: {}", line, e.as_ref());
+                            //TODO: stop here?
+                            break line;
+                        }
+                    }
+                }
+            },
 
-            Ok(Event::Eof) => { break line; },
-            //?? unreachable!("the document contains an error"),
+            Ok(Event::Eof) => { println!("EOF"); break line; },
 
             Ok(Event::Decl(e)) => {
                 //TODO
