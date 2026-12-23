@@ -92,6 +92,27 @@ fn main() {
             Ok(Event::End(e)) => {
                 let name = e.name().as_ref().to_string();
                 println!("--- {name}");
+
+                // Add to parent node.
+                let i = stack.len() - 1;
+                if i != 0 && let Some(nd0) = stack.pop() {
+                    let nda = &mut stack[i - 1];
+                    match &mut nda.data {
+                        NodeData::Empty => nda.data = NodeData::Subnodes(vec![nd0]),
+                        NodeData::Text(t) => {
+                            if ! t.trim().is_empty() {
+                                println!("Error at line {}, node {} has text ({}) AND subnode ({})",
+                                    line, nda.tag, t, nd0.tag);
+                                //TODO: stop here?
+                                break line;
+                            }
+                        }
+                        NodeData::Subnodes(nn) => {
+                            nn.push(nd0);
+                        },
+                    }
+                    
+                }
             },
 
             Ok(Event::Text(e)) => {
@@ -105,9 +126,9 @@ fn main() {
                     // Save as text if not empty
                     if ! e.as_ref().is_empty() {
                         let i = stack.len() - 1;
-                        let nd = &mut stack[i];
-                        if let NodeData::Empty = nd.data {
-                            nd.data = NodeData::Text(e.as_ref().to_string());
+                        let nda = &mut stack[i];
+                        if let NodeData::Empty = nda.data {
+                            nda.data = NodeData::Text(e.to_string());
                         } else {
                             println!("Error at line {}, unexpected text: {}", line, e.as_ref());
                             //TODO: stop here?
@@ -120,6 +141,7 @@ fn main() {
             Ok(Event::Eof) => { println!("EOF"); break line; },
 
             Ok(Event::Decl(e)) => {
+                //TODO: Check at beginning!
                 //TODO
                 println!("XML {}", e.as_ref());
             },
