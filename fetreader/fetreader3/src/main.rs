@@ -87,7 +87,12 @@ fn main() {
                     _ => (),
                 }
                 */
-            }
+            },
+
+            Ok(Event::Empty(e)) => {
+                //TODO?: <element />
+                println!("### {}", e.as_ref());
+            },
             
             Ok(Event::End(e)) => {
                 let name = e.name().as_ref().to_string();
@@ -116,26 +121,67 @@ fn main() {
             },
 
             Ok(Event::Text(e)) => {
-                if e.contains('\n') {
-                    if ! e.trim().is_empty() {
+                //TODO: Accumulate text ...
+                
+                println!("  ** {}", e.as_ref());
+                if ! e.trim().is_empty() || e.as_ref() == " " {
+                    // Ignore text with only whitespace EXCEPT if is a single space character,
+                    // so that Separator can be a single space character.
+                    //TODO: Check this is a Separator element?
+                    let i = stack.len() - 1;
+                    let nda = &mut stack[i];
+                    if let NodeData::Empty = nda.data {
+                        nda.data = NodeData::Text(e.to_string());
+                    } else if let NodeData::Text(t) = &nda.data {
+                        let tt = t.to_owned() + e.as_ref();
+                        nda.data = NodeData::Text(tt);
+                    } else {
                         println!("Error at line {}, unexpected text: {}", line, e.as_ref());
                         //TODO: stop here?
                         break line;
                     }
-                } else {
-                    // Save as text if not empty
-                    if ! e.as_ref().is_empty() {
-                        let i = stack.len() - 1;
-                        let nda = &mut stack[i];
-                        if let NodeData::Empty = nda.data {
-                            nda.data = NodeData::Text(e.to_string());
-                        } else {
-                            println!("Error at line {}, unexpected text: {}", line, e.as_ref());
-                            //TODO: stop here?
-                            break line;
-                        }
-                    }
                 }
+            },
+
+            Ok(Event::GeneralRef(e)) => {
+                //TODO: add to text ...
+                let t: String = 
+                
+                if let Some(ch) = e.resolve_char_ref().unwrap() {
+                    ch.to_string()
+                    //println!("  !!CHAR {ch}");
+                } else {
+                    //let name = e.decode()?;
+                    if let Some(value) = quick_xml::escape::resolve_predefined_entity(e.as_ref()) {
+                        value.to_string()
+                        //println!("  !!E {value}");
+                    } else {
+                        println!("Error at line {}, invalid entity: {}", line, e.as_ref());
+                        break line;
+                    }
+                };
+
+                println!("  ** {}", &t);
+                
+                let i = stack.len() - 1;
+                let nda = &mut stack[i];
+                if let NodeData::Empty = nda.data {
+                    nda.data = NodeData::Text(t);
+                } else if let NodeData::Text(t0) = &nda.data {
+                    let t1 = t0.to_owned() + &t;
+                    nda.data = NodeData::Text(t1);
+                } else {
+                    println!("Error at line {}, unexpected entity: {}", line, t);
+                    //TODO: stop here?
+                    break line;
+                }
+
+                // General reference &entity; in the textual data. Can be either an entity reference, or a character reference.
+            },
+
+            Ok(Event::Comment(e)) => {
+                println!("Comment: {}", e.as_ref());
+                //NodeData::Comment(e.to_string());
             },
 
             Ok(Event::Eof) => { println!("EOF"); break line; },
@@ -147,6 +193,18 @@ fn main() {
             },
             
             Ok(_) => {},
+            /* Ignore these:
+
+                CData(BytesCData<'i>)
+                - Unescaped character data stored in <![CDATA[...]]>.
+
+                PI(BytesPI<'i>)
+                - Processing instruction <?...?>.
+
+                DocType(BytesText<'i>)
+                - Document type definition data (DTD) stored in <!DOCTYPE ...>.
+            */
+
             Err(e) => {
                 println!("Error at line {}: {}", line, e);
                 break line;
@@ -155,45 +213,6 @@ fn main() {
         buf.clear();
     };
     println!("LINE: {}", error);
-
-
-/*
-Start(BytesStart<'i>)
- - Start tag (with attributes) <tag attr="value">.
-
-End(BytesEnd<'i>)
- - End tag </tag>.
-
-Empty(BytesStart<'i>)
- - Empty element tag (with attributes) <tag attr="value" />.
-
-Text(BytesText<'i>)
- - Escaped character data between tags.
-
-CData(BytesCData<'i>)
- - Unescaped character data stored in <![CDATA[...]]>.
-
-Comment(BytesText<'i>)
- - Comment <!-- ... -->.
-
-Decl(BytesDecl<'i>)
- - XML declaration <?xml ...?>.
-
-PI(BytesPI<'i>)
- - Processing instruction <?...?>.
-
-DocType(BytesText<'i>)
- - Document type definition data (DTD) stored in <!DOCTYPE ...>.
-
-GeneralRef(BytesRef<'i>)
- - General reference &entity; in the textual data. Can be either an entity reference, or a character reference.
-
-Eof
- - End of XML document.
-
-*/
-
-
 
 }
 
