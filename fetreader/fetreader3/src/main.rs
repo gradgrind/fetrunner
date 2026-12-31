@@ -47,6 +47,7 @@ fn main() {
 
     let mut stack: Vec<Node> = Vec::new();
     let mut buf: Vec<u8> = Vec::new();
+    let mut fet_version: String = "".to_string();
    
     // Track the XML version declared in the `<?xml?>` header. It affects attribute value
     // normalization and other parsing behavior.
@@ -66,8 +67,7 @@ fn main() {
                 for attr in e.attributes() {
                     let attr = attr.unwrap();
                     if attr.key.as_ref() == "version" && e.name().as_ref() == "fet" {
-                        let v = attr.normalized_value(xml_version).unwrap();
-                        println!("version={v}");
+                        fet_version = attr.normalized_value(xml_version).unwrap().to_string();
                     } else {
                         let v = attr.normalized_value(xml_version).unwrap();
                         println!("Error at line {}, unexpected attribute: {}={v}", line, attr.key.as_ref());
@@ -81,16 +81,6 @@ fn main() {
                 stack.push(Node{tag: e.name().as_ref().to_string(), data: NodeData::Empty});
 
                 //TODO? Actually, it might be helpful to map element names to integers?
-                
-                /* TODO--
-                match e.name().as_ref() {
-                    //TODO
-                    "fet" => {
-                        // This is the root node.
-                    },
-                    _ => (),
-                }
-                */
             },
 
             Ok(Event::Empty(e)) => {
@@ -220,7 +210,7 @@ fn main() {
 
     // ****************************************
 
-    write(&stack);
+    write(&stack, &fet_version);
 }
 
 /// A buffered reader that counts lines in the data consumed from it.
@@ -278,14 +268,40 @@ impl<R: Read> BufRead for LineCounter<R> {
 }
 
 //TODO ...
-// fet version
+/* fet version
+let mut element = BytesStart::new("product");
+element.push_attribute(("id", "3"));
+writer.write_event(Event::Start(element))?;
+*/
 
-fn write(stack: &Vec<Node>) {
+fn write(stack: &Vec<Node>, fet_version: &str) {
+    if fet_version.is_empty() {
+        println!("Error: no fet version in source");
+        return;
+    }
+
     let file = BufWriter::new(File::create("_out.fet").unwrap());
     let mut writer = Writer::new_with_indent(file, ' ', 2);
     writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None))).unwrap();
-    write_node(&mut writer, &stack[0]);
-    writer.into_inner().flush().unwrap();
+    
+    let rootnode = &stack[0];
+    if rootnode.tag != "fet" {
+        println!("Error: root node must be \"fet\"");
+        return;
+    }
+    let mut element = BytesStart::new("fet");
+    element.push_attribute(("version", fet_version));
+    writer.write_event(Event::Start(element)).unwrap();
+    
+    if let NodeData::Subnodes(nd) = &rootnode.data {
+        for n in nd {
+            write_node(&mut writer, n);
+        }
+        writer.write_event(Event::End(BytesEnd::new("fet"))).unwrap();
+        writer.into_inner().flush().unwrap();
+    } else {
+        println!("Error: root node (\"fet\") has no subnodes");
+    }
 }
 
 fn write_node(writer: &mut Writer<BufWriter<File>>, node: &Node) {
