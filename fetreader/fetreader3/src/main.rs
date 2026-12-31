@@ -2,7 +2,7 @@ use std::env;
 use std::io::{self, BufRead, Read};
 use std::fs::File;
 use quick_xml::XmlVersion;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesComment, Event};
 use quick_xml::reader::Reader;
 
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, BytesDecl};
@@ -19,6 +19,7 @@ struct Node {
     tag: String,
     data: NodeData,
 }
+//TODO: What about using a Node with no tag and data=Text as comment?
 
 /* A FET XML file has a fairly simple structure, but there are one or two points which
    need to be considered:
@@ -57,6 +58,11 @@ fn main() {
         let line = reader.get_ref().line();
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
+                if e.name().as_ref().is_empty() {
+                    println!("Error at line {}, unnamed element", line);
+                    //TODO: stop here?
+                    break 'outer line;
+                }
                 //println!("+++ {}", e.name().as_ref());
                 
                 // Attributes are parsed lazily. Iterate them and decode the one
@@ -84,8 +90,37 @@ fn main() {
             },
 
             Ok(Event::Empty(e)) => {
-                //TODO?: <element />
-                println!("### {}", e.as_ref());
+                if e.name().as_ref().is_empty() {
+                    println!("Error at line {}, unnamed empty element", line);
+                    //TODO: stop here?
+                    break 'outer line;
+                }
+                // <element />, combined start and end ...
+                //println!("### {}", e.as_ref());
+
+                let i = stack.len();
+                if i != 0 {
+                    let nd0 = Node{tag: e.name().as_ref().to_string(), data: NodeData::Empty};
+                    let nda = &mut stack[i - 1];
+                    match &mut nda.data {
+                        NodeData::Empty => nda.data = NodeData::Subnodes(vec![nd0]),
+                        NodeData::Text(t) => {
+                            if ! t.trim().is_empty() {
+                                println!("Error at line {}, node {} has text ({}) AND subnode ({})",
+                                    line, nda.tag, t, nd0.tag);
+                                //TODO: stop here?
+                                break line;
+                            }
+                        }
+                        NodeData::Subnodes(nn) => {
+                            nn.push(nd0);
+                        },
+                    }
+                } else {
+                    println!("Error at line {}, invalid XML", line);
+                    //TODO: stop here?
+                    break line;
+                }
             },
             
             Ok(Event::End(e)) => {
@@ -110,16 +145,19 @@ fn main() {
                             nn.push(nd0);
                         },
                     }
-                    
+                } else {
+                    println!("Error at line {}, invalid XML", line);
+                    //TODO: stop here?
+                    break line;
                 }
             },
 
             Ok(Event::Text(e)) => {
-                //TODO: Accumulate text ...
+                // Accumulate text ...
                 
                 println!("  ** {}", e.as_ref());
                 if ! e.trim().is_empty() || e.as_ref() == " " {
-                    // Ignore text with only whitespace EXCEPT if is a single space character,
+                    // Ignore text with only whitespace EXCEPT if it is a single space character,
                     // so that Separator can be a single space character.
                     //TODO: Check this is a Separator element?
                     let i = stack.len() - 1;
@@ -138,10 +176,8 @@ fn main() {
             },
 
             Ok(Event::GeneralRef(e)) => {
-                //TODO: add to text ...
-                let t: String = 
-                
-                if let Some(ch) = e.resolve_char_ref().unwrap() {
+                // Add to text ...
+                let t: String = if let Some(ch) = e.resolve_char_ref().unwrap() {
                     ch.to_string()
                     //println!("  !!CHAR {ch}");
                 } else {
@@ -174,8 +210,20 @@ fn main() {
             },
 
             Ok(Event::Comment(e)) => {
+                // Comments can occur in Subnodes. They may be "legal" somewhere else, but in
+                // FET only this sort is used.
                 println!("Comment: {}", e.as_ref());
-                //NodeData::Comment(e.to_string());
+
+                let i = stack.len() - 1;
+                let nda = &mut stack[i];
+                let nd0 = Node{ tag: "".to_string(), data: NodeData::Text(e.to_string()) };
+                match &mut nda.data {
+                    NodeData::Empty => nda.data = NodeData::Subnodes(vec![nd0]),
+                    NodeData::Subnodes(nn) => {
+                        nn.push(nd0);
+                    },
+                    _ => {} // drop any other comments
+                }
             },
 
             Ok(Event::Eof) => { println!("EOF"); break line; },
@@ -267,13 +315,6 @@ impl<R: Read> BufRead for LineCounter<R> {
     }
 }
 
-//TODO ...
-/* fet version
-let mut element = BytesStart::new("product");
-element.push_attribute(("id", "3"));
-writer.write_event(Event::Start(element))?;
-*/
-
 fn write(stack: &Vec<Node>, fet_version: &str) {
     if fet_version.is_empty() {
         println!("Error: no fet version in source");
@@ -312,8 +353,13 @@ fn write_node(writer: &mut Writer<BufWriter<File>>, node: &Node) {
         },
         
         NodeData::Text(t) => {
-            writer.create_element(&node.tag)
-                .write_text_content(BytesText::new(&t)).unwrap();
+            if node.tag.is_empty() {
+                // a comment
+                writer.write_event(Event::Comment(BytesComment::new(t).unwrap())).unwrap();
+            } else {
+                writer.create_element(&node.tag)
+                    .write_text_content(BytesText::new(&t)).unwrap();
+            }
         },
 
         NodeData::Subnodes(s) => {
@@ -325,40 +371,3 @@ fn write_node(writer: &mut Writer<BufWriter<File>>, node: &Node) {
         },
     }
 }
-
-/*
-
-use quick_xml::{
-    events::{BytesEnd, BytesStart, BytesText, Event},
-    Writer,
-};
-use std::io::Cursor;
-
-struct Node {
-    name: String,
-    text: Option<String>,
-    children: Vec<Node>,
-}
-
-fn write_node(
-    writer: &mut Writer<Cursor<Vec<u8>>>,
-    node: &Node,
-) -> Result<(), quick_xml::Error> {
-    writer.write_event(Event::Start(BytesStart::new(node.name.as_str())))?;
-
-    if let Some(text) = &node.text {
-        writer.write_event(Event::Text(BytesText::new(text)))?;
-    }
-
-    for child in &node.children {
-        write_node(writer, child)?;
-    }
-
-    writer.write_event(Event::End(BytesEnd::new(node.name.as_str())))?;
-    Ok(())
-}
-
-Create a Writer, call write_node on the root, then retrieve the output with
-    writer.into_inner().into_inner().
-Use a writer backed by a file or buffered file when writing to disk.
-*/
