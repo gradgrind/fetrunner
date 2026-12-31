@@ -5,6 +5,10 @@ use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 
+use quick_xml::events::{BytesEnd, BytesStart, BytesText, BytesDecl};
+use quick_xml::Writer;
+use std::io::{BufWriter, Write};
+
 enum NodeData {
     Empty,
     Text(String),
@@ -214,6 +218,9 @@ fn main() {
     };
     println!("LINE: {}", error);
 
+    // ****************************************
+
+    write(&stack);
 }
 
 /// A buffered reader that counts lines in the data consumed from it.
@@ -269,3 +276,73 @@ impl<R: Read> BufRead for LineCounter<R> {
         self.pos = end;
     }
 }
+
+//TODO ...
+// fet version
+
+fn write(stack: &Vec<Node>) {
+    let file = BufWriter::new(File::create("_out.fet").unwrap());
+    let mut writer = Writer::new_with_indent(file, ' ', 2);
+    writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None))).unwrap();
+    write_node(&mut writer, &stack[0]);
+    writer.into_inner().flush().unwrap();
+}
+
+fn write_node(writer: &mut Writer<BufWriter<File>>, node: &Node) {
+    match &node.data {
+        NodeData::Empty => {
+            writer.create_element(&node.tag)
+                .write_text_content(BytesText::new("")).unwrap();
+        },
+        
+        NodeData::Text(t) => {
+            writer.create_element(&node.tag)
+                .write_text_content(BytesText::new(&t)).unwrap();
+        },
+
+        NodeData::Subnodes(s) => {
+            writer.write_event(Event::Start(BytesStart::new(node.tag.as_str()))).unwrap();
+            for n in s {
+                write_node(writer, n);
+            }
+            writer.write_event(Event::End(BytesEnd::new(node.tag.as_str()))).unwrap();
+        },
+    }
+}
+
+/*
+
+use quick_xml::{
+    events::{BytesEnd, BytesStart, BytesText, Event},
+    Writer,
+};
+use std::io::Cursor;
+
+struct Node {
+    name: String,
+    text: Option<String>,
+    children: Vec<Node>,
+}
+
+fn write_node(
+    writer: &mut Writer<Cursor<Vec<u8>>>,
+    node: &Node,
+) -> Result<(), quick_xml::Error> {
+    writer.write_event(Event::Start(BytesStart::new(node.name.as_str())))?;
+
+    if let Some(text) = &node.text {
+        writer.write_event(Event::Text(BytesText::new(text)))?;
+    }
+
+    for child in &node.children {
+        write_node(writer, child)?;
+    }
+
+    writer.write_event(Event::End(BytesEnd::new(node.name.as_str())))?;
+    Ok(())
+}
+
+Create a Writer, call write_node on the root, then retrieve the output with
+    writer.into_inner().into_inner().
+Use a writer backed by a file or buffered file when writing to disk.
+*/
