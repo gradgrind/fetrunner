@@ -16,10 +16,11 @@ enum NodeData {
 }
 
 struct Node {
+    // A Node with no tag is used to represent a comment, and data is the comment text.
+    // Comments in text nodes are ignored.
     tag: String,
     data: NodeData,
 }
-//TODO: What about using a Node with no tag and data=Text as comment?
 
 /* A FET XML file has a fairly simple structure, but there are one or two points which
    need to be considered:
@@ -48,22 +49,27 @@ fn main() {
 
     let mut stack: Vec<Node> = Vec::new();
     let mut buf: Vec<u8> = Vec::new();
+    let mut rootnode =  Node{tag: "".to_string(), data: NodeData::Empty};
     let mut fet_version: String = "".to_string();
    
-    // Track the XML version declared in the `<?xml?>` header. It affects attribute value
-    // normalization and other parsing behavior.
+    // The XML version affects attribute value normalization and other parsing behavior.
     let xml_version = XmlVersion::Implicit1_0;
     let error = 'outer: loop {
         // Line where the next event starts
         let line = reader.get_ref().line();
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
+                if !rootnode.tag.is_empty() {
+                    println!("Error at line {}, new root node", line);
+                    //TODO: stop here?
+                    break 'outer line;
+                }
+
                 if e.name().as_ref().is_empty() {
                     println!("Error at line {}, unnamed element", line);
                     //TODO: stop here?
                     break 'outer line;
                 }
-                //println!("+++ {}", e.name().as_ref());
                 
                 // Attributes are parsed lazily. Iterate them and decode the one
                 // we want. `normalized_value` unescapes entities (`&amp;` -> `&`)
@@ -90,13 +96,12 @@ fn main() {
             },
 
             Ok(Event::Empty(e)) => {
+                // <element />, combined start and end ...
                 if e.name().as_ref().is_empty() {
                     println!("Error at line {}, unnamed empty element", line);
                     //TODO: stop here?
                     break 'outer line;
                 }
-                // <element />, combined start and end ...
-                //println!("### {}", e.as_ref());
 
                 let i = stack.len();
                 if i != 0 {
@@ -117,19 +122,16 @@ fn main() {
                         },
                     }
                 } else {
-                    println!("Error at line {}, invalid XML", line);
+                    println!("Error at line {}, empty element as root", line);
                     //TODO: stop here?
                     break line;
                 }
             },
             
-            Ok(Event::End(e)) => {
-                let name = e.name().as_ref().to_string();
-                println!("--- {name}");
-
-                // Add to parent node.
+            Ok(Event::End(_e)) => {                // Add to parent node, if there is one.
                 let i = stack.len() - 1;
-                if i != 0 && let Some(nd0) = stack.pop() {
+                if i > 0 {
+                    let nd0 = stack.pop().unwrap();
                     let nda = &mut stack[i - 1];
                     match &mut nda.data {
                         NodeData::Empty => nda.data = NodeData::Subnodes(vec![nd0]),
@@ -146,7 +148,17 @@ fn main() {
                         },
                     }
                 } else {
+                    // root node
+                    if let Some(nd0) = stack.pop() {
+                        if rootnode.tag.is_empty() {
+                            rootnode = nd0;
+                            continue;
+                        }
+                        //TODO
+                    }
+                    //TODO
                     println!("Error at line {}, invalid XML", line);
+                    println!("rootnode: {}", rootnode.tag);
                     //TODO: stop here?
                     break line;
                 }
@@ -154,75 +166,86 @@ fn main() {
 
             Ok(Event::Text(e)) => {
                 // Accumulate text ...
-                
-                println!("  ** {}", e.as_ref());
                 if ! e.trim().is_empty() || e.as_ref() == " " {
                     // Ignore text with only whitespace EXCEPT if it is a single space character,
                     // so that Separator can be a single space character.
                     //TODO: Check this is a Separator element?
-                    let i = stack.len() - 1;
-                    let nda = &mut stack[i];
-                    if let NodeData::Empty = nda.data {
-                        nda.data = NodeData::Text(e.to_string());
-                    } else if let NodeData::Text(t) = &nda.data {
-                        let tt = t.to_owned() + e.as_ref();
-                        nda.data = NodeData::Text(tt);
-                    } else {
+                    let i = stack.len();
+                    if i == 0 {
                         println!("Error at line {}, unexpected text: {}", line, e.as_ref());
+                        //TODO: stop here?
+                        break line;
+                    }
+                    let nda = &mut stack[i - 1];
+                    match &nda.data {
+                        NodeData::Empty => {
+                            nda.data = NodeData::Text(e.to_string());
+                        },
+                        NodeData::Text(t) => {
+                            let tt = t.to_owned() + e.as_ref();
+                            nda.data = NodeData::Text(tt);
+                        },
+                        _ => {
+                            println!("Error at line {}, text instead of subnode: {}", line, e.as_ref());
+                            //TODO: stop here?
+                            break line;
+                        }
+                    }
+                }
+            },
+
+            Ok(Event::GeneralRef(e)) => {
+                let i = stack.len();
+                if i == 0 {
+                    println!("Error at line {}, unexpected entity: {}", line, e.as_ref());
+                    //TODO: stop here?
+                    break line;
+                }
+                // Add to text ...
+                let t: String = if let Some(ch) = e.resolve_char_ref().unwrap() {
+                    ch.to_string()
+                } else {
+                    if let Some(value) = quick_xml::escape::resolve_predefined_entity(e.as_ref()) {
+                        value.to_string()
+                    } else {
+                        println!("Error at line {}, invalid entity: {}", line, e.as_ref());
+                        //TODO: stop here?
+                        break line;
+                    }
+                };
+                let nda = &mut stack[i - 1];
+                match &nda.data {
+                    NodeData::Empty => {
+                        nda.data = NodeData::Text(t);
+                    },
+                    NodeData::Text(t0) => {
+                        let t1 = t0.to_owned() + &t;
+                        nda.data = NodeData::Text(t1);
+                    },
+                    _ => {
+                        println!("Error at line {}, entity instead of subnode: {}", line, t);
                         //TODO: stop here?
                         break line;
                     }
                 }
             },
 
-            Ok(Event::GeneralRef(e)) => {
-                // Add to text ...
-                let t: String = if let Some(ch) = e.resolve_char_ref().unwrap() {
-                    ch.to_string()
-                    //println!("  !!CHAR {ch}");
-                } else {
-                    //let name = e.decode()?;
-                    if let Some(value) = quick_xml::escape::resolve_predefined_entity(e.as_ref()) {
-                        value.to_string()
-                        //println!("  !!E {value}");
-                    } else {
-                        println!("Error at line {}, invalid entity: {}", line, e.as_ref());
-                        break line;
-                    }
-                };
-
-                println!("  ** {}", &t);
-                
-                let i = stack.len() - 1;
-                let nda = &mut stack[i];
-                if let NodeData::Empty = nda.data {
-                    nda.data = NodeData::Text(t);
-                } else if let NodeData::Text(t0) = &nda.data {
-                    let t1 = t0.to_owned() + &t;
-                    nda.data = NodeData::Text(t1);
-                } else {
-                    println!("Error at line {}, unexpected entity: {}", line, t);
-                    //TODO: stop here?
-                    break line;
-                }
-
-                // General reference &entity; in the textual data. Can be either an entity reference, or a character reference.
-            },
-
             Ok(Event::Comment(e)) => {
                 // Comments can occur in Subnodes. They may be "legal" somewhere else, but in
                 // FET only this sort is used.
-                println!("Comment: {}", e.as_ref());
-
-                let i = stack.len() - 1;
-                let nda = &mut stack[i];
-                let nd0 = Node{ tag: "".to_string(), data: NodeData::Text(e.to_string()) };
-                match &mut nda.data {
-                    NodeData::Empty => nda.data = NodeData::Subnodes(vec![nd0]),
-                    NodeData::Subnodes(nn) => {
-                        nn.push(nd0);
-                    },
-                    _ => {} // drop any other comments
+                let i = stack.len();
+                if i != 0 {
+                    let nda = &mut stack[i - 1];
+                    let nd0 = Node{ tag: "".to_string(), data: NodeData::Text(e.to_string()) };
+                    match &mut nda.data {
+                        NodeData::Empty => {
+                            nda.data = NodeData::Subnodes(vec![nd0]);
+                        },
+                        NodeData::Subnodes(nn) => {
+                            nn.push(nd0);
+                        },
+                        _ => {} // drop any other comments
+                    }
                 }
             },
 
@@ -258,7 +281,7 @@ fn main() {
 
     // ****************************************
 
-    write(&stack, &fet_version);
+    write(&rootnode, &fet_version);
 }
 
 /// A buffered reader that counts lines in the data consumed from it.
@@ -315,7 +338,7 @@ impl<R: Read> BufRead for LineCounter<R> {
     }
 }
 
-fn write(stack: &Vec<Node>, fet_version: &str) {
+fn write(rootnode: &Node, fet_version: &str) {
     if fet_version.is_empty() {
         println!("Error: no fet version in source");
         return;
@@ -325,7 +348,6 @@ fn write(stack: &Vec<Node>, fet_version: &str) {
     let mut writer = Writer::new_with_indent(file, ' ', 2);
     writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None))).unwrap();
     
-    let rootnode = &stack[0];
     if rootnode.tag != "fet" {
         println!("Error: root node must be \"fet\"");
         return;
